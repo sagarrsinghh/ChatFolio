@@ -1,30 +1,30 @@
 
-import os
 import json
+import logging
 from typing import Literal
 
-from dotenv import load_dotenv
 from groq import Groq
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from app.core.portfolio_knowledge import portfolio_knowledge
 from app.core.ai_memory import AI_MEMORY_INSTRUCTIONS
+from app.core.config import settings
+from app.core.portfolio_knowledge import portfolio_knowledge
+
+logger = logging.getLogger(__name__)
+
+_client: Groq | None = None
 
 
-# Load environment variables
-load_dotenv()
+def get_groq_client() -> Groq:
+    global _client
+    if not settings.groq_api_key:
+        raise RuntimeError("GROQ_API_KEY is not configured.")
+    if _client is None:
+        _client = Groq(api_key=settings.groq_api_key)
+    return _client
 
-my_api_key = os.getenv("GROQ_API_KEY")
-if not my_api_key:
-    raise ValueError("GROQ_API_KEY environment variable is not set.")
-
-model = os.getenv("GROQ_MODEL")
-if not model:
-    raise ValueError("GROQ_MODEL environment variable is not set.")
-
-client = Groq(api_key=my_api_key)
 
 router = APIRouter()
 
@@ -200,20 +200,22 @@ def chat_with_ai(request: ChatRequest):
     messages = create_messages(user_message, request.history)
 
     try:
+        client = get_groq_client()
         response = client.chat.completions.create(
-            model=model,
+            model=settings.groq_model,
             messages=messages,
             temperature=0.2,
-            max_tokens=1000
+            max_tokens=2048
         )
 
-        answer = response.choices[0].message.content
+        answer = response.choices[0].message.content if response.choices else None
 
         return ChatResponse(
-            answer=answer or "I couldn't generate an answer."
+            answer=(answer or "").strip() or "I couldn't generate an answer."
         )
 
     except Exception:
+        logger.exception("Chat completion failed")
         raise HTTPException(
             status_code=502,
             detail="AI service could not complete your request."
@@ -235,14 +237,16 @@ def chat_with_ai_stream(request: ChatRequest):
 
     def generate():
         try:
+            client = get_groq_client()
             stream = client.chat.completions.create(
-                model=model,
+                model=settings.groq_model,
                 messages=messages,
                 temperature=0.2,
-                max_tokens=1000,
+                max_tokens=2048,
                 stream=True
             )
 
+            emitted = False
             for chunk in stream:
                 if not chunk.choices:
                     continue
@@ -250,15 +254,24 @@ def chat_with_ai_stream(request: ChatRequest):
                 content = chunk.choices[0].delta.content
 
                 if content:
+                    emitted = True
                     event_data = json.dumps(
                         {"token": content},
                         ensure_ascii=False
                     )
                     yield f"data: {event_data}\n\n"
 
+            if not emitted:
+                fallback = json.dumps(
+                    {"token": "I couldn't generate an answer. Please try rephrasing your question."},
+                    ensure_ascii=False
+                )
+                yield f"data: {fallback}\n\n"
+
             yield "data: [DONE]\n\n"
 
         except Exception:
+            logger.exception("Streaming chat failed")
             error_data = json.dumps({
                 "error": "The AI service could not complete your request."
             })

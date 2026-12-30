@@ -1,26 +1,40 @@
 
 import json
-import os
+import logging
 import re
 
-from dotenv import load_dotenv
 from groq import Groq
 from pydantic import BaseModel, Field
+
+from app.core.config import settings
+from app.schemas.jd_matcher import MatchExplanation
+
+logger = logging.getLogger(__name__)
 
 
 # --------------------------------------------------
 # 1. ENVIRONMENT CONFIGURATION
 # --------------------------------------------------
 
-load_dotenv()
+_client: Groq | None = None
 
-my_api_key = os.getenv("GROQ_API_KEY")
-model = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
 
-if not my_api_key:
-    raise ValueError("GROQ_API_KEY is missing from the .env file")
+def get_groq_client() -> Groq:
+    global _client
+    if not settings.groq_api_key:
+        raise RuntimeError("GROQ_API_KEY is missing from the .env file")
+    if _client is None:
+        _client = Groq(api_key=settings.groq_api_key)
+    return _client
 
-client = Groq(api_key=my_api_key)
+
+def _strip_json_fences(raw: str) -> str:
+    return re.sub(
+        r"^```(?:json)?\s*|\s*```$",
+        "",
+        raw.strip(),
+        flags=re.MULTILINE,
+    )
 
 
 # --------------------------------------------------
@@ -93,6 +107,9 @@ resume = Resume(
         "Claude API",
         "Generative AI",
         "Prompt Engineering",
+        "RAG",
+        "Embeddings",
+        "Vector Databases",
     ],
     experiences=[
         (
@@ -180,19 +197,20 @@ Analyze this job description:
         {"role": "user", "content": user_prompt},
     ]
 
-    response = client.chat.completions.create(
-        model=model,
+    response = get_groq_client().chat.completions.create(
+        model=settings.groq_model,
         messages=messages,
         response_format={"type": "json_object"},
         temperature=0.1,
+        max_tokens=2048,
     )
 
-    answer = response.choices[0].message.content
+    answer = response.choices[0].message.content if response.choices else None
 
     if not answer:
         raise ValueError("The AI returned an empty job analysis.")
 
-    job_data = json.loads(answer)
+    job_data = json.loads(_strip_json_fences(answer))
     return JobD.model_validate(job_data)
 
 
@@ -238,6 +256,14 @@ def normalize_skill(skill: str) -> str:
         "jwt authentication": "jwt authentication",
         "spring": "spring boot",
         "spring boot": "spring boot",
+        "retrieval augmented generation": "rag",
+        "retrieval-augmented generation": "rag",
+        "vector db": "vector databases",
+        "vector dbs": "vector databases",
+        "vector database": "vector databases",
+        "vector databases": "vector databases",
+        "embedding": "embeddings",
+        "embeddings": "embeddings",
     }
 
     return aliases.get(skill, skill)
@@ -263,9 +289,10 @@ def final_score(job: JobD, candidate: Resume) -> dict:
             matches.append(candidate_skills[crit_norm])
 
         # 2. Check if candidate skill appears in criterion OR criterion word appears in multi-word candidate skill
+        # Use alphanumeric boundaries so skills with punctuation (e.g. C++, C#, .NET) match accurately.
         for cand_norm, cand_canonical in candidate_skills.items():
-            pattern_cand = r"\b" + re.escape(cand_norm) + r"\b"
-            pattern_crit = r"\b" + re.escape(crit_norm) + r"\b"
+            pattern_cand = r"(?<![a-z0-9])" + re.escape(cand_norm) + r"(?![a-z0-9])"
+            pattern_crit = r"(?<![a-z0-9])" + re.escape(crit_norm) + r"(?![a-z0-9])"
             if re.search(pattern_cand, crit_norm) or (len(crit_norm) >= 3 and re.search(pattern_crit, cand_norm)):
                 if cand_canonical not in matches:
                     matches.append(cand_canonical)
@@ -398,20 +425,23 @@ Provide the match summary JSON without changing the score.
     ]
 
     try:
-        response = client.chat.completions.create(
-            model=model,
+        response = get_groq_client().chat.completions.create(
+            model=settings.groq_model,
             messages=messages,
             response_format={"type": "json_object"},
             temperature=0.2,
-            max_tokens=1000,
+            max_tokens=2048,
         )
 
-        answer = response.choices[0].message.content or ""
-        clean_json = re.sub(r"^```(?:json)?\s*|\s*```$", "", answer.strip(), flags=re.MULTILINE)
-        return json.loads(clean_json)
+        answer = (response.choices[0].message.content or "") if response.choices else ""
+        if not answer.strip():
+            raise ValueError("Empty explanation response from AI.")
+        clean_json = _strip_json_fences(answer)
+        parsed = json.loads(clean_json)
+        return MatchExplanation.model_validate(parsed).model_dump()
 
     except Exception as error:
-        print(f"Warning: explain_match fallback used due to: {error}")
+        logger.warning("explain_match fallback used due to: %s", error)
         return {
             "summary": (
                 f"Candidate matches {result.get('score', 0)}% of the requirements for {job.role}, "

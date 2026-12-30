@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { portfolio } from "./data/portfolio";
 import {
   FolderKanban,
@@ -167,6 +167,16 @@ const desktopShortcuts: DesktopShortcutItem[] = [
   { id: "linkedin", title: "LinkedIn", subtitle: "Open LinkedIn profile", iconSrc: "/icons/linkedin.svg", href: "https://www.linkedin.com/in/sagarrsingh/" },
   { id: "email", title: "Email", subtitle: "Email Sagar", iconSrc: "/icons/mail.svg", href: "mailto:sagarrsinghh11@gmail.com" },
 ];
+function renderInlineBold(text: string): ReactNode[] {
+  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, i) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return <strong key={i}>{part.slice(2, -2)}</strong>;
+    }
+    return part;
+  });
+}
+
 function App() {
   const [openApps, setOpenApps] = useState<AppId[]>([]);
   const [activeApp, setActiveApp] = useState<AppId | null>(null);
@@ -192,6 +202,8 @@ function App() {
   const [jdLoading, setJdLoading] = useState(false);
   const [jdError, setJdError] = useState("");
   const [fullImageOpen, setFullImageOpen] = useState(false);
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const jdFileInputRef = useRef<HTMLInputElement | null>(null);
 
 
   const projects = portfolio.projects;
@@ -230,9 +242,16 @@ function App() {
         );
       });
   }, []);
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [chatMessages, chatLoading]);
+
   const sendChatMessage = async (message?: string) => {
     const question = (message ?? chatInput).trim();
     if (!question || chatLoading) return;
+    const history = chatMessages
+      .filter((item) => item.content.trim().length > 0)
+      .slice(-10);
     setChatInput("");
     setChatError("");
     setChatLoading(true);
@@ -243,22 +262,27 @@ function App() {
       { role: "assistant", content: "" },
     ]);
     try {
-      await streamPortfolioAI(question, (token) => {
-        setChatMessages((previous) => {
-          const updated = [...previous];
-          const lastIndex = updated.length - 1;
-          if (
-            lastIndex >= 0 &&
-            updated[lastIndex].role === "assistant"
-          ) {
-            updated[lastIndex] = {
-              ...updated[lastIndex],
-              content: updated[lastIndex].content + token,
-            };
-          }
-          return updated;
-        });
-      });
+      await streamPortfolioAI(
+        question,
+        (token) => {
+          setChatMessages((previous) => {
+            const updated = [...previous];
+            const lastIndex = updated.length - 1;
+            if (
+              lastIndex >= 0 &&
+              updated[lastIndex].role === "assistant"
+            ) {
+              updated[lastIndex] = {
+                ...updated[lastIndex],
+                content: updated[lastIndex].content + token,
+              };
+            }
+            return updated;
+          });
+        },
+        history
+      );
+      setBackendStatus("Online");
     } catch (error) {
       const errorMessage =
         error instanceof Error
@@ -443,7 +467,7 @@ function App() {
                 </div>
                 <div className="about-spec-item">
                   <span className="spec-label">AI &amp; LLM Stack</span>
-                  <span className="spec-value">OpenAI API, Claude API, Gemini API, Prompt Engineering, RAG</span>
+                  <span className="spec-value">OpenAI API, Claude API, Gemini API, Prompt Engineering, RAG, Embeddings, Vector Databases</span>
                 </div>
                 <div className="about-spec-item">
                   <span className="spec-label">Industry Internship</span>
@@ -754,6 +778,7 @@ function App() {
                   </div>
                 </label>
                 <input
+                  ref={jdFileInputRef}
                   id="jd-pdf-input"
                   type="file"
                   accept=".pdf,application/pdf"
@@ -769,7 +794,18 @@ function App() {
                   <div className="jd-selected-file">
                     <FileText size={16} />
                     <span>{jdPdfFile.name}</span>
-                    <button type="button" onClick={() => setJdPdfFile(null)} disabled={jdLoading}>✕</button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setJdPdfFile(null);
+                        if (jdFileInputRef.current) {
+                          jdFileInputRef.current.value = "";
+                        }
+                      }}
+                      disabled={jdLoading}
+                    >
+                      ✕
+                    </button>
                   </div>
                 )}
                 <button
@@ -916,7 +952,15 @@ function App() {
                 <button
                   className="jd-analyze-btn"
                   type="button"
-                  onClick={() => { setJobDescription(""); setJdResult(null); setJdError(""); }}
+                  onClick={() => {
+                    setJobDescription("");
+                    setJdPdfFile(null);
+                    if (jdFileInputRef.current) {
+                      jdFileInputRef.current.value = "";
+                    }
+                    setJdResult(null);
+                    setJdError("");
+                  }}
                 >
                   ← Analyze another job
                 </button>
@@ -974,23 +1018,36 @@ function App() {
                   </div>
                 </div>
               )}
-              {chatMessages.map((message, index) => (
-                <div
-                  key={`${message.role}-${index}`}
-                  className={`chat-message ${message.role}`}
-                >
-                  <div className="chat-message-label">
-                    <span className={`chat-bubble-dot chat-bubble-dot--${message.role}`} />
-                    <strong>{message.role === "user" ? "You" : "Portfolio AI"}</strong>
+              {chatMessages.map((message, index) => {
+                if (
+                  message.role === "assistant" &&
+                  !message.content &&
+                  chatLoading &&
+                  index === chatMessages.length - 1
+                ) {
+                  return null;
+                }
+                return (
+                  <div
+                    key={`${message.role}-${index}`}
+                    className={`chat-message ${message.role}`}
+                  >
+                    <div className="chat-message-label">
+                      <span className={`chat-bubble-dot chat-bubble-dot--${message.role}`} />
+                      <strong>{message.role === "user" ? "You" : "Portfolio AI"}</strong>
+                    </div>
+                    <p>{message.role === "assistant" ? renderInlineBold(message.content) : message.content}</p>
                   </div>
-                  <p>{message.content}</p>
-                </div>
-              ))}
-              {chatLoading && (
-                <div className="chat-typing">
-                  <span /><span /><span />
-                </div>
-              )}
+                );
+              })}
+              {chatLoading &&
+                chatMessages[chatMessages.length - 1]?.role === "assistant" &&
+                !chatMessages[chatMessages.length - 1]?.content && (
+                  <div className="chat-typing" aria-label="AI is thinking">
+                    <span /><span /><span />
+                  </div>
+                )}
+              <div ref={chatEndRef} />
             </div>
             {chatError && (
               <p className="chat-error" role="alert">{chatError}</p>
@@ -1034,24 +1091,24 @@ function App() {
             </p>
             <div className="social-links">
               <a
-                href="https\://github.com/sagarrsinghh"
+                href="https://github.com/sagarrsinghh"
                 target="_blank"
                 rel="noreferrer"
               >
                 <Github size={19} /> GitHub <ArrowUpRight size={15} />
               </a>
               <a
-                href="https\://www\.linkedin.com/in/sagarrsingh"
+                href="https://www.linkedin.com/in/sagarrsingh"
                 target="_blank"
                 rel="noreferrer"
               >
                 <Linkedin size={19} /> LinkedIn <ArrowUpRight size={15} />
               </a>
-              <a href="mailto:sagarrsinghh11\@gmail.com">
+              <a href="mailto:sagarrsinghh11@gmail.com">
                 <Mail size={19} /> Email <ArrowUpRight size={15} />
               </a>
               <a
-                href="https\://sgrportfolio.vercel.app/"
+                href="https://sgrportfolio.vercel.app/"
                 target="_blank"
                 rel="noreferrer"
               >
@@ -1062,7 +1119,7 @@ function App() {
               className="contact-preview"
               onSubmit={(event) => {
                 event.preventDefault();
-                window.location.href = `mailto:sagarrsinghh11\@gmail.com?subject=${encodeURIComponent("Portfolio enquiry")}&body=${encodeURIComponent("Please contact me at: " + contactEmail)}`;
+                window.location.href = `mailto:sagarrsinghh11@gmail.com?subject=${encodeURIComponent("Portfolio enquiry")}&body=${encodeURIComponent("Please contact me at: " + contactEmail)}`;
               }}
             >
               <label htmlFor="contact-email">Your email address</label>
@@ -1072,7 +1129,7 @@ function App() {
                 required
                 value={contactEmail}
                 onChange={(event) => setContactEmail(event.target.value)}
-                placeholder="you\@example.com"
+                placeholder="you@example.com"
               />
               <button className="primary-button" type="submit">
                 Start an email
@@ -1207,10 +1264,7 @@ function App() {
               <div className="window-controls">
                 <button
                   aria-label="Minimize window"
-                  onClick={() => {
-                    setOpenApps((current) => current.filter((item) => item !== id));
-                    setActiveApp(null);
-                  }}
+                  onClick={() => closeApp(id)}
                 >
                   <Minus size={15} />
                 </button>
@@ -1384,8 +1438,7 @@ function App() {
                   title={app.title}
                   onClick={() => {
                     if (openApps.includes(app.id) && activeApp === app.id) {
-                      setOpenApps((current) => current.filter((item) => item !== app.id));
-                      setActiveApp(null);
+                      closeApp(app.id);
                     } else {
                       openApp(app.id);
                     }

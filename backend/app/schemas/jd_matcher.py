@@ -35,6 +35,8 @@ class JDMatchResponse(BaseModel):
     candidate_name: str
     job_role: str
     match_score: float
+    score_method: str | None = None
+    job_analysis: JobD | None = None
     matched_required_skills: list[str] = Field(default_factory=list)
     missing_required_skills: list[str] = Field(default_factory=list)
     matched_preferred_skills: list[str] = Field(default_factory=list)
@@ -42,4 +44,8 @@ class JDMatchResponse(BaseModel):
     skill_evidence: list[SkillEvidenceItem] = Field(default_factory=list)
     explanation: MatchExplanation
     notice: str
+
+
+class JDMatchPDFResponse(JDMatchResponse):
+    source_filename: str | None = None
 

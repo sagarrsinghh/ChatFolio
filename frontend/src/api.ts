@@ -1,5 +1,6 @@
-const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8000";
+const API_BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8000"
+).replace(/\/+$/, "");
 
 export async function checkBackendHealth() {
   const response = await fetch(`${API_BASE_URL}/api/v1/health`);
@@ -73,10 +74,14 @@ export async function askPortfolioAI(
   message: string,
   history: ChatMessage[] = []
 ): Promise<string> {
+  const cleanHistory = history
+    .filter((item) => item.content.trim().length > 0)
+    .slice(-10);
+
   const response = await fetch(`${API_BASE_URL}/api/v1/ai/chat`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ message, history }),
+    body: JSON.stringify({ message, history: cleanHistory }),
   });
 
   if (!response.ok) {
@@ -87,11 +92,29 @@ export async function askPortfolioAI(
   return data.answer;
 }
 
+function parseSseData(
+  rawData: string
+): { token?: string; error?: string; done?: boolean } | null {
+  const data = rawData.trim();
+  if (!data) return null;
+  if (data === "[DONE]") return { done: true };
+
+  try {
+    return JSON.parse(data) as { token?: string; error?: string };
+  } catch {
+    throw new Error("Received a malformed response from the AI service.");
+  }
+}
+
 export async function streamPortfolioAI(
   message: string,
   onToken: (token: string) => void,
   history: ChatMessage[] = []
 ): Promise<void> {
+  const cleanHistory = history
+    .filter((item) => item.content.trim().length > 0)
+    .slice(-10);
+
   const response = await fetch(
     `${API_BASE_URL}/api/v1/ai/chat/stream`,
     {
@@ -99,12 +122,19 @@ export async function streamPortfolioAI(
       headers: {
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ message, history }),
+      body: JSON.stringify({ message, history: cleanHistory }),
     }
   );
 
   if (!response.ok) {
-    throw new Error(`AI request failed (${response.status}).`);
+    let detail = `AI request failed (${response.status}).`;
+    try {
+      const errorBody = (await response.json()) as { detail?: string };
+      if (errorBody.detail) detail = errorBody.detail;
+    } catch {
+      // Keep the fallback message.
+    }
+    throw new Error(detail);
   }
 
   if (!response.body) {
@@ -132,16 +162,9 @@ export async function streamPortfolioAI(
 
         if (!dataLine) continue;
 
-        const data = dataLine.slice(5).trim();
-
-        if (data === "[DONE]") {
-          return;
-        }
-
-        const payload = JSON.parse(data) as {
-          token?: string;
-          error?: string;
-        };
+        const payload = parseSseData(dataLine.slice(5));
+        if (!payload) continue;
+        if (payload.done) return;
 
         if (payload.error) {
           throw new Error(payload.error);
@@ -164,14 +187,8 @@ export async function streamPortfolioAI(
         .find((line) => line.startsWith("data:"));
 
       if (dataLine) {
-        const data = dataLine.slice(5).trim();
-
-        if (data !== "[DONE]") {
-          const payload = JSON.parse(data) as {
-            token?: string;
-            error?: string;
-          };
-
+        const payload = parseSseData(dataLine.slice(5));
+        if (payload && !payload.done) {
           if (payload.error) throw new Error(payload.error);
           if (payload.token !== undefined && payload.token !== "") {
             onToken(payload.token);

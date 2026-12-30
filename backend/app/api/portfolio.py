@@ -4,7 +4,8 @@ from fastapi import APIRouter
 router = APIRouter()
 
 
-@router.get("/", tags=["Portfolio"])
+@router.get("", tags=["Portfolio"])
+@router.get("/", tags=["Portfolio"], include_in_schema=False)
 def get_portfolio():
     return {
         "name": "Sagar Singh",

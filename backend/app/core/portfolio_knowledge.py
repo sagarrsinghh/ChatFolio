@@ -41,6 +41,7 @@ Project-level experience is reported in:
 - REST API development
 - JWT authentication and role-based access control
 - LLM APIs and prompt engineering
+- RAG (Retrieval-Augmented Generation), embeddings, and vector databases
 
 Other technical skills, languages and tools:
 Python, Flask, Java, C++, HTML, CSS, Docker, Git, GitHub, Postman
@@ -145,15 +146,18 @@ Distinguish working features from planned features.
 9. AI AND LLM EXPERIENCE
 
 The resume lists AI integration, prompt engineering, LLMs, Claude API,
-OpenAI API and Generative AI.
+OpenAI API, Gemini API and Generative AI.
+Sagar also knows and works with RAG (Retrieval-Augmented Generation),
+embeddings, and vector databases.
 Promptaify is described as using an OpenAI-compatible API through
 OpenRouter.
-Sagar reports project-level experience with LLM APIs and prompt
-engineering.
+Sagar reports project-level experience with LLM APIs, prompt engineering,
+RAG concepts/workflows, embeddings, and vector databases.
 
-Do not claim RAG, embeddings, a vector database, production-scale AI,
-an evaluation suite, or other advanced features have been implemented
-unless separately verified.
+Caution:
+Do not invent specific vector database vendors, benchmark metrics,
+production-scale AI deployments, or evaluation suites unless separately
+verified.
 
 10. EDUCATION
 

@@ -33,6 +33,9 @@ export const portfolio = {
       "Claude API",
       "OpenAI API",
       "Generative AI",
+      "RAG",
+      "Embeddings",
+      "Vector Databases",
     ],
     backend: [
       "NestJS",
